@@ -10,7 +10,7 @@ The web application is hosted in Google Cloud. The following components are invo
 
 1. Identity-Aware Proxy (IAP) to authenticate and identify users
 2. Single-Page Frontend hosted in Cloud Run implemented in **Vue.js**
-3. Backend-for-Frontend (BFF) hosted in Cloud Run implemented in **Node.js**
+3. Backend-for-Frontend (BFF) hosted in Cloud Run implemented in **Go**
 4. Backend hosted in Cloud Run implemented in **Go** and **Langchaingo**
 5. PostgreSQL database (managed) with **pgvector**
 

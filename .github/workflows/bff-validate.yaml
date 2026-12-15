@@ -18,7 +18,7 @@ on:
     branches: [main]
     paths:
       - "bff/**"
-      - ".github/workflows/bff-build.yaml"
+      - ".github/workflows/bff-*.yaml"
   workflow_dispatch:
     inputs:
       env:
@@ -30,8 +30,7 @@ on:
           - prod
 
 permissions:
-  id-token: write # This is required for requesting the JWT
-  contents: write # This is required for actions/checkout
+  contents: read # This is required for actions/checkout
 
 concurrency:
   group: bff-validate-${{ github.workflow }}-${{ github.ref }}
@@ -50,42 +49,35 @@ jobs:
           ref: ${{ inputs.checkout_ref }}
           fetch-depth: 0
 
-      - name: 📦 Setup Workflow
-        uses: ./.github/actions/setup
+      - name: 🐹 Setup Go
+        uses: actions/setup-go@f111f3307d8850f501ac008e886eec1fd1932a34 # v5.3.0
         with:
-          WIF_PROVIDER: ${{ vars.WIF_PROVIDER }}
-          WIF_SA: ${{ vars.WIF_SA }}
-          env-file: bff/.env.development
+          go-version-file: bff/go.mod
+          cache-dependency-path: bff/go.sum
 
-      - name: 🟢 Setup Node.js
-        uses: actions/setup-node@1e60f620b9541d16bece96c5465dc8ee9832be0b # v4.0.3
-        with:
-          node-version: 26.x
-
-      - name: 📦 Install dependencies
-        run: npm ci
-        working-directory: bff
-
-      - name: 🎨 Format Code
+      - name: 🚦 Check Formatting
         shell: bash
-        run: npm run format
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Run gofmt -w on:"
+            echo "$unformatted"
+            exit 1
+          fi
         working-directory: bff
 
-      - name: 🔄 Auto-commit formatting
-        if: github.event_name == 'pull_request'
-        uses: stefanzweifel/git-auto-commit-action@8621497c8c39c72f3e2a999a26b4ca1b5058a842 # v5.0.1
+      - name: 🔎 Vet Code
+        shell: bash
+        run: go vet ./...
+        working-directory: bff
+
+      - name: 🔎 Lint Code
+        uses: golangci/golangci-lint-action@2226d7cb06a077cd73e56eedd38eecad18e5d837 # v6.5.0
         with:
-          commit_message: "chore(fmt): apply prettier formatting"
-          file_pattern: bff/**
-
-      - name: 🚦 Lint Code
-        run: npm run lint
-        working-directory: bff
-
-      - name: 🔎 Type Check
-        run: npm run type-check
-        working-directory: bff
+          install-mode: goinstall
+          working-directory: bff
 
       - name: 🧪 Run Tests
-        run: npm run test
+        shell: bash
+        run: go test ./...
         working-directory: bff
