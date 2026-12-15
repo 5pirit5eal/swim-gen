@@ -29,8 +29,8 @@ on:
           - prod
 
 permissions:
+  contents: read # This is required for actions/checkout
   id-token: write # This is required for requesting the JWT
-  contents: write # This is required for actions/checkout
 
 concurrency:
   group: frontend-build-${{ github.workflow }}-${{ github.ref }}
@@ -59,20 +59,8 @@ jobs:
           fetch-depth: 0
           lfs: true
 
-      - name: 📦 Setup Workflow
-        uses: ./.github/actions/setup
-        with:
-          WIF_PROVIDER: ${{ vars.WIF_PROVIDER }}
-          WIF_SA: ${{ vars.WIF_SA }}
-          env-file: frontend/.env.development
-
-      # Use GitHub environment vars for IMPRESSUM values.
-      # These should be configured as environment-level or repository vars
-      # with the exact names: VITE_IMPRESSUM_NAME, VITE_IMPRESSUM_ADDRESS,
-      # VITE_IMPRESSUM_CITY, VITE_IMPRESSUM_PHONE, VITE_IMPRESSUM_EMAIL.
-      # No explicit step is needed to fetch them — they are available via
-      # the `vars` context (e.g. ${{ vars.VITE_IMPRESSUM_NAME }}).
-
+      # Use GitHub environment vars and secrets for the build arguments; the
+      # frontend Dockerfile deletes any .env file and reads them from ARGs only.
       - name: Build Docker Image
         shell: bash
         run: |
@@ -90,6 +78,18 @@ jobs:
           --build-arg VITE_PUBLIC_BUCKET_NAME="${{ vars.VITE_PUBLIC_BUCKET_NAME }}" \
           .
         working-directory: frontend
+
+      # Authenticate only after the image is built: the Dockerfile comes from the
+      # checked-out ref, which may be a fork.
+      - name: 🔑 Authenticate to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.WIF_SA }}
+
+      - name: 🕹 Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
       - name: Push Docker Image to Registry
         shell: bash
         run: |

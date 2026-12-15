@@ -37,7 +37,7 @@ Required variables
 Where to set them
 
 - CI (recommended): Add these as GitHub repository or environment secrets (exact names above). The GitHub Actions workflow `/.github/workflows/frontend-build.yaml` reads them from the `secrets` context and passes them as build-args to Docker.
-- Locally: export them in your shell or add them to a local env file that your local build picks up (for example `frontend/.env.development` which is referenced by the workflow setup action).
+- Locally: export them in your shell or add them to a local env file that your local build picks up (for example `frontend/.env.development`).
 
 Quick local example (zsh):
 
@@ -73,7 +73,13 @@ Notes
 The project follows a trunk-based development model where all changes are committed directly to the `main` branch.
 
 - **Validation**: On every commit to `main`, automated tests and linters run to validate the changes.
-- **Deployment**: Deployments to the `dev` environment are triggered by adding a `.deploy dev` comment to a pull request. This action initiates a workflow that builds the services and deploys them to Cloud Run. Only users with write access to the repository (admin, maintain or write) may use this comment command; the workflow rejects comments from anyone else. Deployments to `prod` need to be triggered in the Github actions UI.
+- **Deployment**: A `.deploy dev` comment on a pull request runs the service builds and a plan-only OpenTofu run, so the infrastructure diff of PR-authored code is visible without letting it change the project. Only users with write access to the repository (admin, maintain or write) may use this comment command; the workflow rejects comments from anyone else. Applying `dev`, and every `prod` run, need to be triggered in the Github actions UI.
+
+#### PR previews are plan-only
+
+PR previews execute code from the pull request, so `tf-plan-apply.yaml` swaps identity for them (`read_only: true`): the `github-actions-plan-sa` account carries only `roles/viewer`, `roles/iam.securityReviewer`, `roles/artifactregistry.reader`, object read on the state bucket and access to the DB password secrets, and its plan runs with `-lock=false` so no state is written. Trusted runs keep the deploy service account.
+
+Two inputs are expected and are not created by the workflows: the `WIF_SA_PLAN` environment variable, exported by `deployments/dev/0-infra`, and a `READ_GITHUB_TOKEN` secret holding a fine-grained PAT with `Administration: read`, `Contents: read` and `Metadata: read` scopes. Plan-only runs fail instead of falling back to the deploy token when it is missing. A plan still reads the state and the project, so PR-authored code can see what they contain; it can no longer change either.
 
 It is strongly recommended to rely on the CI/CD pipeline for all deployments to ensure consistency and safety.
 
