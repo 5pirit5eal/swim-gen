@@ -5,6 +5,7 @@ locals {
     AR_REPO_NAME            = google_artifact_registry_repository.docker.repository_id
     WIF_PROVIDER            = "projects/${data.google_project.project.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.github_actions.workload_identity_pool_id}/providers/${google_iam_workload_identity_pool_provider.github_actions.workload_identity_pool_provider_id}"
     WIF_SA                  = google_service_account.github_actions_sa.email
+    WIF_SA_PLAN             = google_service_account.github_actions_plan_sa.email
     VITE_PUBLIC_BUCKET_NAME = google_storage_bucket.public_images.name
   }
   github_env_secrets = {
@@ -79,6 +80,14 @@ resource "google_iam_workload_identity_pool_provider" "github_actions" {
 
 resource "google_service_account_iam_binding" "gh_actions_wif_repo" {
   service_account_id = google_service_account.github_actions_sa.name
+  role               = "roles/iam.workloadIdentityUser"
+  members = [
+    "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github_actions.name}/attribute.repository/${var.github_owner}/${var.github_repository}"
+  ]
+}
+
+resource "google_service_account_iam_binding" "gh_actions_wif_repo_plan" {
+  service_account_id = google_service_account.github_actions_plan_sa.name
   role               = "roles/iam.workloadIdentityUser"
   members = [
     "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github_actions.name}/attribute.repository/${var.github_owner}/${var.github_repository}"

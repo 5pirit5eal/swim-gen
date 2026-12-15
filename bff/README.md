@@ -1,125 +1,100 @@
 # BFF (Backend-for-Frontend) Service
 
-This service acts as a Backend-for-Frontend for the Swim Gen Frontend application. It sits between the static frontend and the Go backend API.
+Sits between the static frontend and the Go backend API: it applies the browser
+facing security policy, authenticates the service-to-service hop, and forwards
+everything below `/api` to the backend.
 
-## Purpose
+## Request pipeline
 
-The primary responsibilities of this service are:
+The order is load bearing. Every layer is registered once in `main.go`:
 
-1. **Proxying Requests**: It forwards API requests from the frontend to the appropriate backend service.
-2. **Dual Authentication Handling**:
-   - **User Authentication**: Passes through the user's Supabase access token from the frontend's `Authorization` header to the backend for user identification and authorization.
-   - **Service-to-Service Authentication**: Adds a Google Cloud Identity token (via `X-Serverless-Authorization` header) for Cloud Run service-to-service authentication, ensuring the backend is only accessible by this BFF service and not directly from the public internet.
-3. **Rate Limiting**: Protects the backend by applying rate limiting to API requests.
-4. **CORS Management**: Handles Cross-Origin Resource Sharing (CORS) configuration to allow only authorized frontend origins.
-5. **Simplifying the Frontend**: Abstracts away the details of backend service discovery and authentication from the client-side application.
+1. **Tracing** (`otelhttp`) — one span per request, trace context propagated to the backend.
+2. **Request logging** — one structured entry per completed request, `/health` excluded.
+3. **Security headers** — HSTS, `nosniff`, frame, referrer, permissions and COOP headers; `Cache-Control: no-store` on `/api`.
+4. **CORS** — strict origin matching, preflights answered here (so they never consume rate limit budget).
+5. **Rate limiting** — `/api` only.
+6. **Proxy** — forwards to the backend, relays the response unchanged.
 
-## Authentication Flow
+Go does not send `X-Powered-By`, so that header is simply absent.
 
-### User Authentication (Supabase)
+## Authentication
 
-- Frontend sends user's Supabase access token in the `Authorization: Bearer <token>` header
-- BFF passes this header through to the backend unchanged
-- Backend verifies the Supabase token and extracts user identity
-- Anonymous requests (no Authorization header) are also supported
+Two independent credentials travel to the backend:
 
-### Service-to-Service Authentication (Google Cloud Run)
+- **User**: the caller's `Authorization: Bearer <supabase token>` is passed through
+  untouched. The backend verifies it; the BFF only decodes the `sub` claim for rate
+  limiting and log correlation (`auth.SubjectFromRequest`).
+- **Service**: a Google Identity token for `BACKEND_URL` in
+  `X-Serverless-Authorization`, so Cloud Run accepts the hop. It stays separate
+  from the user token.
 
-- When deployed to Cloud Run, the BFF adds a Google Identity token to the `X-Serverless-Authorization` header
-- This token is obtained using the `google-auth-library` package
-- Cloud Run verifies this token to authenticate the BFF service
-- In development mode (`NODE_ENV=development`), this token is skipped for local testing
+`ENVIRONMENT=development` (or a missing `BACKEND_URL`) skips the identity token.
+If token minting fails the request fails closed with `500` — it is never
+forwarded unauthenticated.
 
-## Logging Configuration
+## Rate limiting
 
-The BFF uses a configurable logging system controlled by the `LOG_LEVEL` environment variable.
+100 requests per 15 minutes per key. The key is the decoded user id when a bearer
+token is present, otherwise the client IP. Published as both `RateLimit-*` and
+`X-RateLimit-*` headers; blocked requests get `429` plus `Retry-After`.
 
-### Supported Log Levels
+The client IP is the leftmost `X-Forwarded-For` entry. That is spoofable only by
+callers that can reach the service directly, which IAM restricted invocation
+prevents. State is in process memory, which is why the Cloud Run service is
+capped at one instance (`deployments/*/1-services/bff.tf`).
 
-| Level   | Description                                      |
-|---------|--------------------------------------------------|
-| `DEBUG` | Detailed debugging info (e.g., request proxying) |
-| `INFO`  | General informational messages (default)         |
-| `WARN`  | Warning messages                                 |
-| `ERROR` | Error messages only                              |
+## Proxying
 
-### Configuration
+- `/api/x` becomes `BACKEND_URL/x`; only the single leading prefix is stripped, the
+  query string and method are preserved. Any other client header is dropped.
+- Non-multipart bodies are forwarded byte for byte with
+  `Content-Type: application/json` (limit 2 MB, `413` above). Uploads are streamed
+  with their original `Content-Type`, boundary included, and `Content-Length`
+  (limit 20 MB).
+- Backend responses are relayed with their status, body and the media headers
+  (`Content-Type`, `Content-Disposition`, `Etag`, `Vary`); errors are relayed too,
+  only transport failures become `500`.
+- The backend call is detached from the browser connection and bounded by a
+  10 minute timeout: the SPA aborts long generations client side, but the plan
+  must still be produced and stored.
 
-Set the `LOG_LEVEL` environment variable to control which messages are logged:
+## Configuration
 
-```env
-LOG_LEVEL=DEBUG  # Enable all logging including request details
-LOG_LEVEL=INFO   # Default - standard informational messages
-LOG_LEVEL=WARN   # Only warnings and errors
-LOG_LEVEL=ERROR  # Only errors
-```
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `BACKEND_URL` | — (required) | Backend base URL; also the identity token audience |
+| `FRONTEND_URL` | — | Allowed browser origin(s), comma separated; scheme defaults to `https` |
+| `PORT` | `8080` | Listen port |
+| `ENVIRONMENT` | `production` | `development` skips service auth and logs text |
+| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARN`, `ERROR` |
+| `GOOGLE_CLOUD_PROJECT` | — | Adds the trace link to log entries |
+| `OTEL_SERVICE_NAME` | `swim-gen-bff` | Trace service name |
+| `OTEL_TRACES_SAMPLER_ARG` | `1.0` | Sampling ratio, clamped to `[0, 1]` |
 
-When deployed, this is configured via the `log_level` Terraform variable in `deployments/prod/1-services/terraform.tfvars` or `deployments/dev/1-services/terraform.tfvars`.
+Locally: `go run . -env .env.development` (a missing file is ignored, real
+environment variables win).
 
-## Tech Stack
+Tracing exports to Cloud Trace through the Google exporter, which is deprecated
+upstream and archived after 2027-01-01. It matches the backend and needs no OTLP
+collector; migrating both services is a separate task.
 
-- **Runtime**: Node.js
-- **Framework**: Express.js
-- **Language**: TypeScript
-- **HTTP Client**: axios
-- **Authentication**: google-auth-library
+## Logging
 
-## Development
+JSON with `timestamp`/`severity`/`message` on Cloud Run (detected via `K_SERVICE`),
+slog text locally. Request entries carry `traceId`, `logging.googleapis.com/trace`,
+`user_id` and the `httpRequest`/`httpResponse` groups. `user_id` is only logged for
+responses below `400`, so failed requests cannot inflate MAU counts. Tokens are
+never logged.
 
-### Prerequisites
-
-- Node.js 26 LTS (>=26.12.1)
-- npm
-
-### Installation
-
-1. Navigate to the `bff` directory:
-
-    ```bash
-    cd bff
-    ```
-
-2. Install dependencies:
-
-    ```bash
-    npm install
-    ```
-
-### Running in Development Mode
-
-1. Create a `.env.development` file in the `bff` directory. This file is used to configure the service for local development and is not committed to source control.
-
-    ```env
-    # The full URL of the Go backend service when running locally.
-    BACKEND_URL=http://localhost:8081
-    ```
-
-2. Start the development server, which uses `nodemon` to automatically restart on file changes:
-
-    ```bash
-    npm run dev
-    ```
-
-    The server will be available at `http://localhost:8081`.
-
-## Building for Production
-
-To compile the TypeScript code into JavaScript in the `dist` directory, run:
+## Tests
 
 ```bash
-npm run build
+go test ./...                  # whole module
+go test ./internal/proxy/      # one behaviour area while iterating
+gofmt -l . && go vet ./...
 ```
 
-To run the compiled code, use:
-
-```bash
-npm run start
-```
-
-## Testing
-
-To run the test suite, use:
-
-```bash
-npm run test
-```
+The suite covers the behaviour that is easy to break: CORS matching and preflight
+headers, rate limit keying and isolation, body limits and header relay, response
+passthrough for error and text responses, and the logging fields. No test asserts
+markdown, configuration or workflow contents.

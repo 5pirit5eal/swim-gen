@@ -48,6 +48,45 @@ resource "google_secret_manager_secret_iam_member" "github_actions_sa_secret_acc
   member    = "serviceAccount:${google_service_account.github_actions_sa.email}"
 }
 
+# Read-only service account for plan-only runs of PR-authored OpenTofu code.
+# It can read the project, its IAM policies and the state bucket, but it has no
+# write role, so a dev preview can only ever produce a plan.
+resource "google_service_account" "github_actions_plan_sa" {
+  account_id                   = "github-actions-plan-sa"
+  display_name                 = "Github Actions Plan (read-only) Service Account"
+  project                      = var.project_id
+  create_ignore_already_exists = true
+}
+
+resource "google_project_iam_member" "github_actions_plan_iam" {
+  for_each = toset([
+    "roles/viewer",                  # refresh every resource the layers manage
+    "roles/iam.securityReviewer",    # read the IAM policies the layers reconcile
+    "roles/artifactregistry.reader", # read the image data sources in 1-services
+  ])
+  project = var.project_id
+  role    = each.key
+  member  = "serviceAccount:${google_service_account.github_actions_plan_sa.email}"
+}
+
+# Only the DB password secrets that a plan has to read, never the whole project.
+resource "google_secret_manager_secret_iam_member" "github_actions_plan_secret_access" {
+  for_each  = local.secret_ids
+  project   = data.google_project.project.number
+  secret_id = each.value
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.github_actions_plan_sa.email}"
+}
+
+# The GCS backend is read without locking in plan-only runs, so reading the
+# state object is all the plan account needs. The bucket name mirrors the
+# backend block in providers.tf.
+resource "google_storage_bucket_iam_member" "github_actions_plan_state_reader" {
+  bucket = "swim-gen-state-dev"
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.github_actions_plan_sa.email}"
+}
+
 # Backend Service Account
 resource "google_service_account" "swim_gen_backend_sa" {
   account_id                   = "swim-gen-backend-sa"

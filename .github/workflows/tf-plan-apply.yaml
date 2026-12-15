@@ -18,6 +18,11 @@ on:
         description: "Whether to apply the plan (true|false)"
         type: boolean
         default: true
+      read_only:
+        required: false
+        description: "Plan with the read-only service account and never write state (true|false)"
+        type: boolean
+        default: false
       cwd:
         description: "The working directory to run in"
         required: true
@@ -84,11 +89,50 @@ jobs:
           fetch-depth: 0
           lfs: true
 
+      - name: 🔒 Validate inputs
+        shell: bash
+        env:
+          READ_ONLY: ${{ inputs.read_only }}
+          APPLY: ${{ inputs.apply }}
+          PLAN_SA: ${{ vars.WIF_SA_PLAN }}
+        run: |
+          set -euo pipefail
+          if [ "${READ_ONLY}" = "true" ] && [ "${APPLY}" = "true" ]; then
+            echo "read_only and apply are mutually exclusive" >&2
+            exit 1
+          fi
+          if [ "${READ_ONLY}" = "true" ] && [ -z "${PLAN_SA}" ]; then
+            echo "read_only was requested but vars.WIF_SA_PLAN is not set for this environment" >&2
+            exit 1
+          fi
+
+      # A plan hands the provider credentials to whatever code is checked out,
+      # so plan-only runs must use a token that cannot write to GitHub.
+      - name: 🔒 Require read-only GitHub token
+        if: inputs.read_only
+        shell: bash
+        env:
+          READ_ONLY_TOKEN: ${{ secrets.READ_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${READ_ONLY_TOKEN}" ]; then
+            echo "read_only was requested but the READ_GITHUB_TOKEN secret is not set." >&2
+            echo "Create a fine-grained PAT with read-only access (Administration: read," >&2
+            echo "Contents: read, Metadata: read) and store it as the READ_GITHUB_TOKEN secret." >&2
+            exit 1
+          fi
+
+      # Credentials are configured inline instead of through a repository-local
+      # action: this workflow holds the deploy service account and may run
+      # PR-authored OpenTofu code.
       - name: 🔐 GCP Setup
-        uses: ./.github/actions/setup
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
-          WIF_PROVIDER: ${{ vars.WIF_PROVIDER }}
-          WIF_SA: ${{ vars.WIF_SA }}
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ inputs.read_only && vars.WIF_SA_PLAN || vars.WIF_SA }}
+
+      - name: 🕹 Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
       - name: 🧩 Install OpenTofu
         uses: opentofu/setup-opentofu@592200bd4b9bbf4772ace78f887668b1aee8f716 # v1.0.5
@@ -102,10 +146,10 @@ jobs:
 
       - name: 📥 Previous layer outputs (debug)
         if: inputs.infra_outputs != ''
-        run: |
-          echo "Received previous layer outputs (truncated):"
-          echo "${INFRA_TF_OUTPUTS}" || true
         shell: bash
+        run: |
+          echo "Received previous layer outputs for keys:"
+          printf '%s' "${INFRA_TF_OUTPUTS}" | jq -r 'keys[]' || true
 
       - name: 🧩 Rehydrate previous layer vars
         if: inputs.infra_outputs != ''
@@ -113,8 +157,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Store raw incoming JSON
-          echo '${{ inputs.infra_outputs }}' > infra.auto.tfvars.raw.json
+          # Store the raw incoming JSON through the environment instead of the
+          # script text: a quote in the JSON would otherwise break out of the shell.
+          printf '%s' "${INFRA_TF_OUTPUTS}" > infra.auto.tfvars.raw.json
           # Detect if this looks like a Terraform outputs schema (each value is an object with a 'value' key)
           if jq -e 'to_entries|all(.value|type=="object" and has("value"))' infra.auto.tfvars.raw.json >/dev/null 2>&1; then
             echo "Transforming from outputs schema to tfvars schema" >&2
@@ -134,17 +179,35 @@ jobs:
         if: inputs.version == 'latest'
         id: plan
         working-directory: ${{ inputs.cwd}}
+        env:
+          READ_ONLY: ${{ inputs.read_only }}
+          GITHUB_TOKEN_VALUE: ${{ inputs.read_only && secrets.READ_GITHUB_TOKEN || secrets.USER_GITHUB_TOKEN }}
         run: |
-          tofu plan -no-color -out=tfplan \
-          -var="github_token=${{ secrets.USER_GITHUB_TOKEN }}" \
+          set -euo pipefail
+          plan_args=(-no-color -out=tfplan)
+          # A plan-only run must not take a state lock: the plan account may
+          # only read the state bucket.
+          if [ "${READ_ONLY}" = "true" ]; then
+            plan_args+=(-lock=false)
+          fi
+          tofu plan "${plan_args[@]}" \
+          -var="github_token=${GITHUB_TOKEN_VALUE}" \
           -var="supabase_access_token=${{ secrets.SUPABASE_ACCESS_TOKEN }}"
 
       - name: 🚀 Plan for ${{ inputs.version }}
         if: inputs.version != 'latest'
         working-directory: ${{ inputs.cwd}}
+        env:
+          READ_ONLY: ${{ inputs.read_only }}
+          GITHUB_TOKEN_VALUE: ${{ inputs.read_only && secrets.READ_GITHUB_TOKEN || secrets.USER_GITHUB_TOKEN }}
         run: |
-          tofu plan -no-color -out=tfplan \
-          -var="github_token=${{ secrets.USER_GITHUB_TOKEN }}" \
+          set -euo pipefail
+          plan_args=(-no-color -out=tfplan)
+          if [ "${READ_ONLY}" = "true" ]; then
+            plan_args+=(-lock=false)
+          fi
+          tofu plan "${plan_args[@]}" \
+          -var="github_token=${GITHUB_TOKEN_VALUE}" \
           -var="supabase_access_token=${{ secrets.SUPABASE_ACCESS_TOKEN }}" \
           -var="version_tag=${{ inputs.version }}"
 
@@ -158,7 +221,7 @@ jobs:
         run: tofu apply -auto-approve tfplan
 
       - name: 🚀 Refresh
-        if: ${{ !inputs.apply }}
+        if: ${{ !inputs.apply && !inputs.read_only }}
         working-directory: ${{ inputs.cwd}}
         run: |
           tofu apply -refresh-only -auto-approve \
