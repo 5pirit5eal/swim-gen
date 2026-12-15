@@ -20,15 +20,18 @@ import (
 // exporter and GCP resource detection. It returns a shutdown function that
 // should be deferred in main().
 //
+// The project is taken from GOOGLE_CLOUD_PROJECT when set (Cloud Run) and
+// otherwise from configuredProjectID.
+//
 // The sampling ratio is configured via OTEL_TRACES_SAMPLER_ARG env var (default: 1.0).
 // No OTEL_EXPORTER_OTLP_ENDPOINT is needed — the exporter calls the Cloud Trace API directly.
-func Init(ctx context.Context) (func(context.Context) error, error) {
+func Init(ctx context.Context, configuredProjectID string) (func(context.Context) error, error) {
 	serviceName := os.Getenv("OTEL_SERVICE_NAME")
 	if serviceName == "" {
 		serviceName = "swim-gen-backend"
 	}
 
-	projectID := projectIDFromEnv()
+	projectID := resolveProjectID(configuredProjectID)
 
 	opts := []texporter.Option{}
 	if projectID != "" {
@@ -68,14 +71,15 @@ func Init(ctx context.Context) (func(context.Context) error, error) {
 	return tp.Shutdown, nil
 }
 
-// projectIDFromEnv returns the Cloud project the exporter reports to. Cloud Run
-// provides GOOGLE_CLOUD_PROJECT, while the service configuration only defines
-// PROJECT_ID, so local runs need the fallback to export traces at all.
-func projectIDFromEnv() string {
+// resolveProjectID returns the Cloud project the exporter reports to.
+// GOOGLE_CLOUD_PROJECT wins because Cloud Run injects it; the configured
+// PROJECT_ID covers native runs, where config.LoadConfig only decodes the env
+// file into the config struct and never exports it.
+func resolveProjectID(configuredProjectID string) string {
 	if projectID := os.Getenv("GOOGLE_CLOUD_PROJECT"); projectID != "" {
 		return projectID
 	}
-	return os.Getenv("PROJECT_ID")
+	return configuredProjectID
 }
 
 func newResource(ctx context.Context, serviceName string) (*resource.Resource, error) {

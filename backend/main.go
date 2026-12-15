@@ -72,7 +72,7 @@ func main() {
 	defer ragServer.Close()
 
 	// Initialize OpenTelemetry tracing
-	shutdownTracer, err := telemetry.Init(ctx)
+	shutdownTracer, err := telemetry.Init(ctx, cfg.ProjectID)
 	if err != nil {
 		logger.Warn("Failed to initialize OTel tracing, continuing without tracing", httplog.ErrAttr(err))
 	} else {

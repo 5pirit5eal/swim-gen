@@ -63,24 +63,23 @@ func TestNewResourceOnCloudRun(t *testing.T) {
 	}
 }
 
-func TestProjectIDFromEnv(t *testing.T) {
+func TestResolveProjectID(t *testing.T) {
 	tests := map[string]struct {
 		googleCloudProject string
-		projectID          string
+		configuredProject  string
 		want               string
 	}{
-		"cloud run": {googleCloudProject: "run-project", projectID: "config-project", want: "run-project"},
-		"local":     {projectID: "config-project", want: "config-project"},
-		"neither":   {want: ""},
+		"cloud run":          {googleCloudProject: "run-project", configuredProject: "config-project", want: "run-project"},
+		"native run":         {configuredProject: "config-project", want: "config-project"},
+		"nothing configured": {want: ""},
 	}
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("GOOGLE_CLOUD_PROJECT", test.googleCloudProject)
-			t.Setenv("PROJECT_ID", test.projectID)
 
-			if got := projectIDFromEnv(); got != test.want {
-				t.Fatalf("projectIDFromEnv() = %q, want %q", got, test.want)
+			if got := resolveProjectID(test.configuredProject); got != test.want {
+				t.Fatalf("resolveProjectID(%q) = %q, want %q", test.configuredProject, got, test.want)
 			}
 		})
 	}
