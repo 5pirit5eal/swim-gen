@@ -80,7 +80,11 @@ jobs:
     uses: ./.github/workflows/tf-plan-apply.yaml
     with:
       env: dev
-      apply: true
+      # Comment-triggered runs act on PR-authored code: plan against the
+      # read-only service account and never write state. A manual dispatch runs
+      # against the default branch and may apply.
+      apply: ${{ github.event_name == 'workflow_dispatch' }}
+      read_only: ${{ github.event_name != 'workflow_dispatch' }}
       cwd: deployments/dev/0-infra
       checkout_repo: ${{ needs.get-deployment-data.outputs.head_repo_full_name }}
       checkout_ref: ${{ needs.get-deployment-data.outputs.head_sha }}
@@ -173,7 +177,8 @@ jobs:
     uses: ./.github/workflows/tf-plan-apply.yaml
     with:
       env: dev
-      apply: true
+      apply: ${{ github.event_name == 'workflow_dispatch' }}
+      read_only: ${{ github.event_name != 'workflow_dispatch' }}
       cwd: deployments/dev/1-services
       infra_outputs: ${{ needs.opentofu-infra.outputs.tf_outputs }}
       checkout_repo: ${{ needs.get-deployment-data.outputs.head_repo_full_name }}
