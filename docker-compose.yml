@@ -18,14 +18,19 @@ services:
       dockerfile: Dockerfile
     ports:
       - "8081:8081"
-    volumes:
-      - ~/.config/gcloud:/root/.config/gcloud
     environment:
-      - GOOGLE_APPLICATION_CREDENTIALS=/root/.config/gcloud/application_default_credentials.json
       - BACKEND_URL=http://backend:8080
-      - FRONTEND_URL=http://frontend:80
+      # Browser origin plus the container origin, so direct calls to :8081 pass CORS.
+      - FRONTEND_URL=http://localhost:5173,http://frontend:80
       - PORT=8081
       - LOG_LEVEL=DEBUG
+      # Local runs skip the Google Identity token: the local backend does not verify
+      # it, and user credentials cannot mint a token for an http:// audience.
+      # Set BFF_ENVIRONMENT=production to exercise the real Cloud Run auth path;
+      # that also needs credentials the nonroot image can read.
+      - ENVIRONMENT=${BFF_ENVIRONMENT:-development}
+      # No Cloud Trace export locally; drop this to trace with your own credentials.
+      - OTEL_SDK_DISABLED=${OTEL_SDK_DISABLED:-true}
     depends_on:
       - backend
 

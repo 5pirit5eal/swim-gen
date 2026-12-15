@@ -18,7 +18,7 @@ on:
     branches: [main]
     paths:
       - backend/**
-      - .github/workflows/backend-build.yaml
+      - .github/workflows/backend-*.yaml
   workflow_dispatch:
     inputs:
       env:
@@ -29,9 +29,10 @@ on:
           - dev
           - prod
 
+# Validation only runs code from the checked-out ref, which may come from a fork.
+# Keep the job unprivileged: read-only token, no OIDC id-token, no environment.
 permissions:
-  id-token: write # This is required for requesting the JWT
-  contents: write # This is required for actions/checkout
+  contents: read # This is required for actions/checkout
 
 concurrency:
   group: backend-validate-${{ github.workflow }}-${{ github.ref }}
@@ -41,7 +42,6 @@ jobs:
   validate:
     name: Validate backend for ${{ inputs.env || 'dev' }}
     runs-on: ubuntu-latest
-    environment: ${{ inputs.env || 'dev' }}
     steps:
       - name: ⬇️ Checkout repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -49,12 +49,6 @@ jobs:
           repository: ${{ inputs.checkout_repo }}
           ref: ${{ inputs.checkout_ref }}
           fetch-depth: 0
-
-      - name: 📦 Setup Workflow
-        uses: ./.github/actions/setup
-        with:
-          WIF_PROVIDER: ${{ vars.WIF_PROVIDER }}
-          WIF_SA: ${{ vars.WIF_SA }}
 
       - name: 🐹 Setup Go
         uses: actions/setup-go@f111f3307d8850f501ac008e886eec1fd1932a34 # v5.3.0
@@ -68,32 +62,32 @@ jobs:
         run: go vet ./...
         working-directory: backend
 
-      - name: 🚦 Format Code
-        shell: bash
-        run: go fmt ./...
-        working-directory: backend
-
-      - name: 🔄 Auto-commit formatting
-        if: github.event_name == 'pull_request'
-        uses: stefanzweifel/git-auto-commit-action@8621497c8c39c72f3e2a999a26b4ca1b5058a842 # v5.0.1
-        with:
-          commit_message: "chore(fmt): apply go fmt"
-          file_pattern: backend/**
-
-      - name: 🚦 Update Swagger Docs
+      - name: 🚦 Check Formatting
         shell: bash
         run: |
-          export PATH=${PATH}:`go env GOPATH`/bin
-          go install github.com/swaggo/swag/cmd/swag@v1.16.6
-          swag init
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Run gofmt -w on:"
+            echo "$unformatted"
+            exit 1
+          fi
         working-directory: backend
 
-      - name: 🔄 Auto-commit formatting
-        if: github.event_name == 'pull_request'
-        uses: stefanzweifel/git-auto-commit-action@8621497c8c39c72f3e2a999a26b4ca1b5058a842 # v5.0.1
-        with:
-          commit_message: "chore(docs): update swagger docs"
-          file_pattern: backend/**
+      - name: 🚦 Check Swagger Docs
+        shell: bash
+        run: |
+          set -euo pipefail
+          go_bin="$(go env GOPATH)/bin"
+          export PATH="${PATH}:${go_bin}"
+          go install github.com/swaggo/swag/cmd/swag@v1.16.6
+          swag init
+          if [ -n "$(git status --porcelain -- docs)" ]; then
+            echo "Swagger docs are out of date, run 'swag init' in backend/ and commit the result:" >&2
+            git status --porcelain -- docs >&2
+            git diff -- docs >&2
+            exit 1
+          fi
+        working-directory: backend
 
       - name: 🔎 Lint Code
         uses: golangci/golangci-lint-action@2226d7cb06a077cd73e56eedd38eecad18e5d837 # v6.5.0

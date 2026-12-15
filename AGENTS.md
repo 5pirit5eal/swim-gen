@@ -1,6 +1,26 @@
 # Style & Frontend Reference Guide
 
-This document defines the UI/UX conventions, design system, and styling rules for the `swim-gen` frontend (`frontend/src`). All agent tasks modifying or creating frontend components must follow these established patterns.
+This document defines the UI/UX conventions, design system, and styling rules for the `swim-gen` frontend (`frontend/src`). All agent tasks modifying or creating frontend components must follow these established patterns. Section 0 holds the repository-wide documentation and verification rules that apply to every change, in every service.
+
+---
+
+## 0. Docs & Implementation Discipline
+
+- **Deterministic checks first.** Wire the check, then document where it lives. Formatting, linting and tests belong to CI (`.github/workflows/*-validate.yaml`) and to the repo's runners (`backend/Taskfile.sh`, `gofmt`, `go vet`, `npm run lint`); this file names their location instead of restating the procedure.
+- **Only document what the code does not say.** Durable architecture and operations decisions belong in `README.md`, `backend/README.md`, `bff/README.md`, `deployments/README.md` — never in temporary plans. Do not duplicate what `docker-compose*.yml`, `*/.env.example`, `deployments/*/*.tf`, `.github/workflows/*`, the generated OpenAPI/JSON schema output or the test trees already state as their own source of truth.
+- **Test behaviour, narrow before wide.** New behaviour gets a test next to the code it covers. Run the focused package or file first (`go test ./internal/proxy/`, `npm run test:unit -- src/utils`), then the full suite: `go test ./...` in `backend/` and `bff/`, `npm run test:unit` in `frontend/`, plus `terraform fmt -check` and `terraform validate` under `deployments/` before reporting completion. No tests that only restate constants.
+- **Validate artefacts with the right tool.** Workflows, Terraform, env templates and Markdown are validated by review, linters and execution. Never add tests that assert file contents or strings inside `.md` files.
+- **Anti-bloat.** A small code change must never trigger three times the amount of text changes. Keep documentation lean, current and emoji-free, and update affected documentation plus symbol and path references in the same change.
+
+### Repository map
+
+| Path | Contents | Checks |
+| :--- | :--- | :--- |
+| `backend/` | Go API (`go.mod`, `internal/`, `main.go`) | `go vet ./...`, `go test ./...`, `golangci-lint` |
+| `bff/` | Go backend-for-frontend, behaviour contract in `bff/README.md` | `gofmt -l .`, `go vet ./...`, `go test ./...` |
+| `frontend/` | Vue 3 SPA (`src/`) | `npm run lint`, `npm run type-check`, `npm run test:unit` |
+| `deployments/` | Terraform and Cloud Run wiring, see `deployments/README.md` | `terraform fmt -check`, `terraform validate` |
+| `.github/workflows/` | One validate and one build workflow per service | runs the checks above |
 
 ---
 
