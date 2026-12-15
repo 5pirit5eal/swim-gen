@@ -1,39 +1,22 @@
-# Stage 1: Build the application
-FROM node:26-slim@sha256:36793bcbb160a6a16cede1e62b93f84e26b78a972a8a4c0b879c1c12f22761ec AS builder
+### Build the BFF binary
+FROM golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
 
-# Set the working directory
-WORKDIR /usr/src/app
+WORKDIR /build
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . ./
 
-# Copy package.json and package-lock.json
-COPY package*.json ./
+# CGO_ENABLED=0 disables cgo, which allows to build a static binary.
+RUN CGO_ENABLED=0 GOOS=linux go build -mod=readonly -trimpath -ldflags="-s -w" -o service .
 
-# Install all dependencies (including devDependencies)
-RUN npm ci
+# static-debian12 is a distroless image including ca-certificates. The BFF calls
+# Google APIs over TLS, so the CA bundle is required.
+FROM gcr.io/distroless/static-debian12@sha256:6447365a6337c3732f412d1b74357b30a633831955b2bc45552b0086be907687
 
-# Copy the rest of the application code
-COPY . .
+COPY --from=builder /build/service /bin/bff
 
-# Build the TypeScript code
-RUN npm run build
+USER nonroot:nonroot
 
-# Remove devDependencies after build
-RUN npm prune --omit=dev
-
-# Stage 2: Create the production image
-FROM node:26-slim@sha256:36793bcbb160a6a16cede1e62b93f84e26b78a972a8a4c0b879c1c12f22761ec
-
-# Set the working directory
-WORKDIR /usr/src/app
-
-# Copy the pruned node_modules and the built code from the builder stage
-COPY --from=builder --chown=node:node /usr/src/app/node_modules ./node_modules
-COPY --from=builder --chown=node:node /usr/src/app/dist ./dist
-
-# Run the application as the built-in non-root Node user.
-USER node
-
-# Expose the port the app runs on
 EXPOSE 8080
 
-# Define the command to run the application
-CMD [ "node", "dist/main.js" ]
+CMD ["/bin/bff"]

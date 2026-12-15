@@ -63,7 +63,6 @@ jobs:
         with:
           WIF_PROVIDER: ${{ vars.WIF_PROVIDER }}
           WIF_SA: ${{ vars.WIF_SA }}
-          env-file: bff/.env.development
 
       - name: Build Docker Image
         shell: bash

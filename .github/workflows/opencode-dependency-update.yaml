@@ -66,7 +66,7 @@ jobs:
           prompt: |
             Update dependencies for a monorepo with three services:
             - **backend/**: Go service (go.mod / go.sum)
-            - **bff/**: Node.js/TypeScript BFF (package.json / package-lock.json)
+            - **bff/**: Go BFF (go.mod / go.sum)
             - **frontend/**: Vue.js/TypeScript SPA (package.json / package-lock.json)
 
             ## Step 1: Check for Updates
@@ -76,9 +76,10 @@ jobs:
             2. Run `go mod tidy` in the `backend/` directory to clean up go.sum
             3. Check `git diff backend/go.mod` — if no changes, note "No Go updates available"
 
-            ### BFF (Node.js)
-            1. Run `npm update --save` in the `bff/` directory to update all npm dependencies
-            2. Check `git diff bff/package-lock.json` — if no changes, note "No BFF updates available"
+            ### BFF (Go)
+            1. Run `go get -u ./...` in the `bff/` directory to update all Go dependencies
+            2. Run `go mod tidy` in the `bff/` directory to clean up go.sum
+            3. Check `git diff bff/go.mod` — if no changes, note "No BFF updates available"
 
             ### Frontend (Vue.js)
             1. Run `npm update --save` in the `frontend/` directory to update all npm dependencies
@@ -93,10 +94,9 @@ jobs:
             2. Run in `backend/`: `go test -v ./...`
 
             ### BFF validation
-            1. Run in `bff/`: `npm ci`
-            2. Run in `bff/`: `npm run type-check`
-            3. Run in `bff/`: `npm run lint`
-            4. Run in `bff/`: `npm run test`
+            1. Run in `bff/`: `gofmt -l .` (must print nothing)
+            2. Run in `bff/`: `go vet ./...`
+            3. Run in `bff/`: `go test ./...`
 
             ### Frontend validation
             1. Run in `frontend/`: `npm ci`
@@ -148,10 +148,10 @@ jobs:
               |---------|----------|-----|
               | [list changed modules from go.mod diff] |
 
-              ### BFF (Node.js)
-              | Package | Previous | New | Type |
-              |---------|----------|-----|------|
-              | [list changed packages from bff/package-lock.json diff] |
+              ### BFF (Go)
+              | Package | Previous | New |
+              |---------|----------|-----|
+              | [list changed modules from bff/go.mod diff] |
 
               ### Frontend (Node.js)
               | Package | Previous | New | Type |
@@ -163,7 +163,7 @@ jobs:
 
               ## Validation Status
               - Backend (go vet + go test): [PASS/FAIL/SKIPPED - no changes]
-              - BFF (type-check + lint + test): [PASS/FAIL/SKIPPED - no changes]
+              - BFF (gofmt + go vet + go test): [PASS/FAIL/SKIPPED - no changes]
               - Frontend (type-check + lint + test): [PASS/FAIL/SKIPPED - no changes]
 
               ## Notes
@@ -173,9 +173,9 @@ jobs:
                Use `gh pr edit` to add reviewers.
 
             ## CRITICAL BOUNDARIES (DO NOT VIOLATE)
-            - ONLY modify: backend/go.mod, backend/go.sum, bff/package.json, bff/package-lock.json,
+            - ONLY modify: backend/go.mod, backend/go.sum, bff/go.mod, bff/go.sum,
               frontend/package.json, frontend/package-lock.json, and source files if required to fix
-              breaking changes in backend/src, bff/src, or frontend/src
+              breaking changes in backend/internal, backend/*.go, bff/*.go, bff/internal, or frontend/src
             - DO NOT commit credential files (e.g. gha-creds-*.json)
             - DO NOT modify Dockerfiles, CI workflows, or infrastructure code
             - NEVER auto-merge the PR
