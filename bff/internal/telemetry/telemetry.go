@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	//nolint:staticcheck // Cloud Trace exporter is deprecated upstream, archived after 2027-01; migrating needs an OTLP collector for both services.
 	texporter "github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/trace"
 	gcpdetector "go.opentelemetry.io/contrib/detectors/gcp"
 	"go.opentelemetry.io/otel"
@@ -30,6 +31,8 @@ type Options struct {
 // Init sets up the tracer provider and returns a function that flushes and stops
 // the exporter. No OTLP endpoint is needed: the exporter calls the Cloud Trace API
 // directly.
+//
+//nolint:staticcheck // See the import note: the exporter is deprecated but still the only direct Cloud Trace path.
 func Init(ctx context.Context, options Options) (func(context.Context) error, error) {
 	// OTEL_SDK_DISABLED is the OpenTelemetry standard opt-out: local runs and
 	// tests that cannot reach Cloud Trace keep a quiet startup.

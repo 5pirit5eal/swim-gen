@@ -72,8 +72,11 @@ jobs:
         working-directory: bff
 
       - name: 🔎 Lint Code
-        uses: golangci/golangci-lint-action@2226d7cb06a077cd73e56eedd38eecad18e5d837 # v6.5.0
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
+          # Build the linter with the workflow toolchain: prebuilt binaries lag
+          # behind and reject Go 1.27 export data.
+          version: v2.16.0
           install-mode: goinstall
           working-directory: bff
 

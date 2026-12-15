@@ -74,6 +74,10 @@ capped at one instance (`deployments/*/1-services/bff.tf`).
 Locally: `go run . -env .env.development` (a missing file is ignored, real
 environment variables win).
 
+Tracing exports to Cloud Trace through the Google exporter, which is deprecated
+upstream and archived after 2027-01-01. It matches the backend and needs no OTLP
+collector; migrating both services is a separate task.
+
 ## Logging
 
 JSON with `timestamp`/`severity`/`message` on Cloud Run (detected via `K_SERVICE`),
