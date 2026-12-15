@@ -41,7 +41,33 @@ func NormalizeOrigin(origin string) string {
 		return strings.TrimRight(withScheme, "/")
 	}
 
-	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
+	scheme := strings.ToLower(parsed.Scheme)
+	host := strings.ToLower(parsed.Hostname())
+	port := parsed.Port()
+	// Browsers omit the default port from the Origin header, so the configured
+	// origin must omit it too or the exact match fails.
+	if port == defaultPort(scheme) {
+		port = ""
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		host += ":" + port
+	}
+
+	return scheme + "://" + host
+}
+
+func defaultPort(scheme string) string {
+	switch scheme {
+	case "http":
+		return "80"
+	case "https":
+		return "443"
+	default:
+		return ""
+	}
 }
 
 // ParseOrigins parses a comma separated origin list and normalizes every entry.

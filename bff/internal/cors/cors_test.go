@@ -19,6 +19,11 @@ func TestNormalizeOrigin(t *testing.T) {
 		"HTTP://LOCALHOST:5173":    "http://localhost:5173",
 		"http://localhost:8080":    "http://localhost:8080",
 		"https://example.com:8443": "https://example.com:8443",
+		"https://example.com:443":  "https://example.com",
+		"http://example.com:80":    "http://example.com",
+		"http://example.com:443":   "http://example.com:443",
+		"https://example.com:80":   "https://example.com:80",
+		"HTTPS://EXAMPLE.COM:443":  "https://example.com",
 		"*":                        "*",
 		"":                         "",
 	}
