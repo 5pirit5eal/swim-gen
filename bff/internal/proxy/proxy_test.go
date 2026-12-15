@@ -317,3 +317,67 @@ func TestCompletedBackendCallSurvivesClientCancellation(t *testing.T) {
 		t.Errorf("backend path = %q, want /plan", backend.path)
 	}
 }
+
+func TestRejectsOversizedChunkedBodyWith413(t *testing.T) {
+	backend := newRecordingBackend(t)
+	handler := newHandlerFor(t, backend, &stubAuth{})
+
+	oversized := bytes.Repeat([]byte("a"), int(MaxJSONBytes)+1)
+	request := httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewReader(oversized))
+	request.Header.Set("Content-Type", "application/json")
+	// Chunked upload: the limit trips while the backend call streams the body,
+	// so the size check in requestBody cannot catch it.
+	request.ContentLength = -1
+	request.TransferEncoding = []string{"chunked"}
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413", recorder.Code)
+	}
+}
+
+// failingTransport returns a response whose body errors after one read.
+type failingTransport struct {
+	header http.Header
+}
+
+func (f *failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     f.header,
+		Body:       io.NopCloser(&failingReader{reads: 0}),
+	}, nil
+}
+
+type failingReader struct {
+	reads int
+}
+
+func (r *failingReader) Read(p []byte) (int, error) {
+	if r.reads > 0 {
+		return 0, errors.New("unexpected EOF")
+	}
+	r.reads++
+	return copy(p, "partial"), nil
+}
+
+func TestAbortsDownstreamWhenBackendStreamFails(t *testing.T) {
+	backend := newRecordingBackend(t)
+	handler := newHandlerFor(t, backend, &stubAuth{})
+	handler.Client = &http.Client{Transport: &failingTransport{
+		header: http.Header{"Content-Type": []string{"application/pdf"}},
+	}}
+
+	defer func() {
+		recovered := recover()
+		if recovered != http.ErrAbortHandler {
+			t.Fatalf("recover() = %v, want http.ErrAbortHandler", recovered)
+		}
+	}()
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/plan/export", nil))
+	t.Fatal("handler returned normally after a truncated backend response")
+}

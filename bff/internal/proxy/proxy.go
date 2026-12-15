@@ -107,6 +107,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	response, err := h.client().Do(outbound)
 	if err != nil {
+		// A body limit that tripped while streaming an unknown-length upload
+		// surfaces here, not during the size check above.
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "Request body too large")
+			return
+		}
 		h.logger().Error("Error proxying request to "+target.String(), "error", err)
 		writeError(w, http.StatusInternalServerError, "Error proxying request to backend")
 		return
@@ -123,6 +130,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if _, err := io.Copy(w, response.Body); err != nil {
 		h.logger().Error("Failed to relay backend response", "error", err)
+		// Abort instead of completing a truncated response: the status is already
+		// committed, so returning normally would let the client accept a partial
+		// body as success.
+		panic(http.ErrAbortHandler)
 	}
 }
 
