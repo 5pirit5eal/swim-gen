@@ -28,7 +28,7 @@ func Init(ctx context.Context) (func(context.Context) error, error) {
 		serviceName = "swim-gen-backend"
 	}
 
-	projectID := os.Getenv("GOOGLE_CLOUD_PROJECT")
+	projectID := projectIDFromEnv()
 
 	opts := []texporter.Option{}
 	if projectID != "" {
@@ -66,6 +66,16 @@ func Init(ctx context.Context) (func(context.Context) error, error) {
 	))
 
 	return tp.Shutdown, nil
+}
+
+// projectIDFromEnv returns the Cloud project the exporter reports to. Cloud Run
+// provides GOOGLE_CLOUD_PROJECT, while the service configuration only defines
+// PROJECT_ID, so local runs need the fallback to export traces at all.
+func projectIDFromEnv() string {
+	if projectID := os.Getenv("GOOGLE_CLOUD_PROJECT"); projectID != "" {
+		return projectID
+	}
+	return os.Getenv("PROJECT_ID")
 }
 
 func newResource(ctx context.Context, serviceName string) (*resource.Resource, error) {
